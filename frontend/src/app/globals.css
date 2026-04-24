@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --ff-bg: #1a1a2e;
+  --ff-panel: #16213e;
+  --ff-border: #0f3460;
+  --ff-accent: #e94560;
+}
+
+body {
+  background-color: var(--ff-bg);
+  color: #eaeaea;
+}
+
+/* 업로드 드롭존 */
+.dropzone-active {
+  border-color: var(--ff-accent) !important;
+  background: rgba(233, 69, 96, 0.05);
+}
+
+/* 진행 바 */
+.progress-bar {
+  transition: width 0.3s ease;
+}

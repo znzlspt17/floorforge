@@ -1,0 +1,100 @@
+name: floorforge
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "50m"
+    max-file: "5"
+
+x-base-env: &base-env
+  TZ: ${TZ:-Asia/Seoul}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+
+# twotothree 의 redis/minio/postgres 인프라를 공유한다.
+# 이 compose 는 gateway + worker-blueprint 만 실행한다.
+
+services:
+  minio-init:
+    image: minio/mc:RELEASE.2025-02-08T19-14-21Z
+    environment:
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-floorforge}
+      MINIO_ENDPOINT_HOST: ${MINIO_ENDPOINT_HOST:-100.95.34.69:9000}
+    entrypoint: >
+      /bin/sh -c "
+      mc alias set local http://$$MINIO_ENDPOINT_HOST $$MINIO_ACCESS_KEY $$MINIO_SECRET_KEY &&
+      mc mb -p local/$$MINIO_BUCKET || true &&
+      mc anonymous set none local/$$MINIO_BUCKET
+      "
+    restart: "no"
+    logging: *default-logging
+
+  gateway:
+    build:
+      context: .
+      dockerfile: docker/gateway/Dockerfile
+    image: floorforge/gateway:dev
+    restart: unless-stopped
+    environment:
+      <<: *base-env
+      POSTGRES_DSN: ${POSTGRES_DSN}
+      REDIS_URL: ${REDIS_URL}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-floorforge}
+      API_KEY: ${API_KEY}
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN}
+      RETENTION_DAYS: ${RETENTION_DAYS:-30}
+      PIN_RETENTION_DAYS: ${PIN_RETENTION_DAYS:-60}
+      UPLOAD_MAX_BYTES: ${UPLOAD_MAX_BYTES:-104857600}
+      UPLOAD_MAX_EDGE: ${UPLOAD_MAX_EDGE:-8192}
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${GATEWAY_PORT:-8000}:8000"
+    volumes:
+      - ./logs:/app/logs
+    command: ["uv", "run", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--workers", "4"]
+    logging: *default-logging
+
+  worker-blueprint:
+    build:
+      context: .
+      dockerfile: docker/worker-blueprint/Dockerfile
+    image: floorforge/worker-blueprint:dev
+    restart: unless-stopped
+    environment:
+      <<: *base-env
+      POSTGRES_DSN: ${POSTGRES_DSN}
+      REDIS_URL: ${REDIS_URL}
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT}
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT}
+      MINIO_ACCESS_KEY: ${MINIO_ACCESS_KEY}
+      MINIO_SECRET_KEY: ${MINIO_SECRET_KEY}
+      MINIO_BUCKET: ${MINIO_BUCKET:-floorforge}
+      CHECKPOINTS_DIR: /data/checkpoints
+      LOG_FILE: worker-blueprint.log
+    volumes:
+      - ./data/checkpoints:/data/checkpoints:ro
+      - ./logs:/app/logs
+    command: ["uv", "run", "rq", "worker", "runs:blueprint", "--url", "${REDIS_URL}"]
+    logging: *default-logging
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE: ${NEXT_PUBLIC_API_BASE:-http://100.95.34.69:18081}
+        NEXT_PUBLIC_API_KEY: ${API_KEY:-}
+    image: floorforge/frontend:dev
+    restart: unless-stopped
+    environment:
+      <<: *base-env
+      PORT: "3000"
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-admin1234}
+    ports:
+      - "${HOST_BIND:-100.95.34.69}:${FRONTEND_PORT:-3000}:3000"
+    logging: *default-logging
+
